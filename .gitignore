@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+coverage/
+*.log
+
+prisma/dev.db
+prisma/dev.db-journal
+
+docs/source-artifacts/*
+!docs/source-artifacts/README.md

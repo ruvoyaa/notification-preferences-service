@@ -1,0 +1,80 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum NotificationType {
+  transactional_email
+  marketing_email
+  marketing_sms
+  marketing_push
+}
+
+enum Channel {
+  email
+  sms
+  push
+  messenger
+}
+
+enum Region {
+  EU
+  US
+  RU
+  OTHER
+}
+
+enum PolicyDecision {
+  allow
+  deny
+}
+
+model User {
+  id          String          @id
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  preferences UserPreference[]
+  quietHours  QuietHours?
+}
+
+model UserPreference {
+  id               String           @id @default(cuid())
+  userId           String
+  notificationType NotificationType
+  channel          Channel
+  enabled          Boolean
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, notificationType, channel])
+  @@index([userId])
+}
+
+model QuietHours {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  fromTime  String
+  toTime    String
+  timezone  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model GlobalPolicy {
+  id               String           @id @default(cuid())
+  region           Region
+  notificationType NotificationType
+  channel          Channel
+  decision         PolicyDecision
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([region, notificationType, channel])
+  @@index([region])
+}
