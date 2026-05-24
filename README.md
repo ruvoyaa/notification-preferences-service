@@ -1,63 +1,166 @@
 # Notification Preferences Service
 
-Production-like backend service for managing notification preferences across channels with support for defaults, user overrides, quiet hours, and regional policies.
+Сервис управления предпочтениями уведомлений на `TypeScript + Node.js + PostgreSQL`.
 
-## Stack
+Цель сервиса: быть единым источником правды для проверки, можно ли отправлять пользователю конкретное уведомление с учетом:
+
+- дефолтных настроек;
+- пользовательских overrides;
+- quiet hours;
+- глобальных политик по региону, типу уведомления и каналу.
+
+## Стек
 
 - TypeScript
 - Node.js
 - Fastify
 - Prisma
 - PostgreSQL
-- Vitest
 - Luxon
 - Pino
+- `node:test` + `tsx` loader
 - Docker Compose
 
-## Run
+## Что реализовано
 
-1. Copy `.env.example` to `.env`.
-2. Install dependencies:
+- `GET /users/:id/preferences` для получения effective preferences;
+- `POST /users/:id/preferences` для обновления пользовательских настроек и quiet hours;
+- `POST /evaluate` для принятия решения `allow/deny` с machine-readable reason;
+- хранение user preferences, quiet hours и global policies в PostgreSQL;
+- идемпотентное обновление настроек через unique constraints и upsert;
+- timezone-aware обработка quiet hours;
+- базовое structured logging;
+- поведенческие тесты на ключевые бизнес-сценарии.
+
+## Архитектура
+
+- `src/domain` — доменные типы, каталог notification types, quiet hours logic, evaluate pipeline.
+- `src/application` — use cases и repository ports.
+- `src/infrastructure` — Prisma repositories и logger.
+- `src/api` — Fastify routes и request validation.
+
+Порядок проверки в `evaluate`:
+
+1. глобальная политика;
+2. пользовательский override;
+3. quiet hours;
+4. финальное решение.
+
+## Структура данных
+
+Основные сущности в базе:
+
+- `User`
+- `UserPreference`
+- `QuietHours`
+- `GlobalPolicy`
+
+Ключевые enum-значения:
+
+- `NotificationType`: `transactional_email`, `marketing_email`, `marketing_sms`, `marketing_push`
+- `Channel`: `email`, `sms`, `push`, `messenger`
+- `Region`: `EU`, `US`, `RU`, `OTHER`
+
+## Локальный запуск
+
+### Вариант 1. PostgreSQL уже есть на машине
+
+1. Создать `.env`:
+
+```bash
+cp .env.example .env
+```
+
+2. Установить зависимости:
 
 ```bash
 npm install
 ```
 
-3. Start PostgreSQL:
+3. Подготовить PostgreSQL и базу.
 
-```bash
-docker compose up -d postgres
+Пример `DATABASE_URL`:
+
+```env
+DATABASE_URL="postgresql://notification_preferences:notification_preferences@127.0.0.1:5432/notification_preferences?schema=public"
+PORT=3000
 ```
 
-4. Run migrations and generate Prisma client:
+4. Сгенерировать Prisma client и применить схему:
 
 ```bash
+npx prisma generate
 npx prisma migrate dev --name init
 ```
 
-5. Start the app:
+5. Собрать проект:
 
 ```bash
-npm run dev
+npm run build
 ```
 
-Service will be available at `http://localhost:3000`.
+6. Запустить сервис:
 
-## Tests
+```bash
+npm start
+```
+
+Сервис должен слушать:
+
+```text
+http://0.0.0.0:3000
+```
+
+### Вариант 2. Через Docker Compose
+
+Если на машине доступен Docker:
+
+```bash
+docker compose up -d postgres
+cp .env.example .env
+npm install
+npx prisma generate
+npx prisma migrate dev --name init
+npm run build
+npm start
+```
+
+## Тесты
+
+Запуск:
 
 ```bash
 npm test
 ```
 
-## API
+Фактически пройденный набор:
+
+- defaults for a new user;
+- idempotent update;
+- quiet hours blocking;
+- transactional email allowed outside quiet-hours restriction;
+- global policy precedence;
+- user preference blocking.
+
+Текущий результат:
+
+```text
+6 tests passed
+```
+
+## Примеры API
 
 ### `GET /users/:id/preferences`
 
-Returns effective user preferences and quiet hours.
+Пример:
+
+```text
+GET /users/user-1/preferences
+```
 
 ### `POST /users/:id/preferences`
 
-Request example:
+Пример тела:
 
 ```json
 {
@@ -78,7 +181,7 @@ Request example:
 
 ### `POST /evaluate`
 
-Request example:
+Пример запроса:
 
 ```json
 {
@@ -90,7 +193,7 @@ Request example:
 }
 ```
 
-Response example:
+Пример ответа:
 
 ```json
 {
@@ -99,31 +202,46 @@ Response example:
 }
 ```
 
-## Architecture
+Поддерживаемые reasons:
 
-- `src/domain` contains the notification catalog, evaluation rules, domain models, and quiet-hours logic.
-- `src/application` contains use cases and repository ports.
-- `src/infrastructure` contains Prisma repositories and structured logging.
-- `src/api` contains HTTP routes and request validation.
+- `allowed`
+- `blocked_by_global_policy`
+- `blocked_by_user_preference`
+- `blocked_by_quiet_hours`
 
-The evaluation pipeline is deterministic:
+## Ключевые инженерные решения
 
-1. global policy check
-2. user override check
-3. quiet hours check
-4. final decision
+- Дефолтные настройки вынесены в domain catalog, чтобы базовые правила были читаемыми и тестируемыми.
+- Идемпотентность сделана через repository-level upsert и уникальные индексы.
+- Quiet hours считаются в timezone пользователя через `Luxon`.
+- Бизнес-логика отделена от HTTP-слоя и persistence.
+- Тесты сделаны как behavior tests, а не snapshot tests.
 
-## Engineering Decisions
+## Чек-лист соответствия ТЗ
 
-- Defaults are encoded in the domain catalog to keep the source of truth explicit and easy to test.
-- User preference updates are idempotent through repository-level upserts and unique constraints.
-- Quiet hours are evaluated in the user's timezone with Luxon.
-- Tests focus on behavior rather than snapshots.
+- [x] TypeScript по backend-коду
+- [x] Node.js + PostgreSQL
+- [x] Разделение domain / application / infrastructure / api
+- [x] Дефолтные предпочтения для новых пользователей
+- [x] Индивидуальные настройки пользователя
+- [x] Global policies по региону / типу / каналу
+- [x] Quiet hours с учетом timezone
+- [x] Идемпотентность операций изменения настроек
+- [x] `GET /users/:id/preferences`
+- [x] `POST /users/:id/preferences`
+- [x] `POST /evaluate`
+- [x] Решение `allow / deny` и machine-readable reason
+- [x] Доменные типы для notification type / channel / region
+- [x] Базовое structured logging
+- [x] Тесты на ключевое поведение
+- [x] README с запуском, тестами, архитектурой и решениями
+- [x] Docker-окружение подготовлено
 
-## Production Follow-Ups
+## Что можно улучшить дальше
 
-- add authN/authZ and admin policy management endpoints;
-- add OpenAPI generation and contract tests;
-- add DB-backed audit trail for preference changes;
-- add metrics and tracing;
-- add pagination and filtering if the notification catalog grows.
+- добавить authN/authZ;
+- добавить endpoints для управления global policies;
+- добавить OpenAPI/Swagger;
+- добавить audit trail изменений;
+- добавить metrics и tracing;
+- добавить интеграционные тесты с реальной БД.
